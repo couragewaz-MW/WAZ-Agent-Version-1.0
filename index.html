@@ -100,7 +100,7 @@ input,select{font-weight:450;width:100%}.filters select,.filters input,.panel .c
 .line{padding:12px 0;border-bottom:1px solid #eef1ef;gap:12px}.line strong{text-align:right;overflow-wrap:anywhere}
 .line:last-child{border:none}.line span{font-size:.91rem;color:#54655b}
 .filters{padding:18px 22px}.filters input{flex:1;min-width:160px}
-#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);border-radius:12px;background:#143e32;color:white;padding:12px 18px;z-index:10;box-shadow:0 8px 22px #0001;width:max-content;max-width:90vw}
+#toast{pointer-events:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);border-radius:12px;background:#143e32;color:white;padding:12px 18px;z-index:10;box-shadow:0 8px 22px #0001;width:max-content;max-width:90vw}
 .wraptext{overflow-wrap:anywhere;white-space:normal}.dim{opacity:.68}
 @media(max-width:1160px){
 :root{--side:205px}.cards,.duo,.page{gap:15px}.panel:not(.tablepanel){padding:18px}.duo{grid-template-columns:minmax(0,1.45fr) minmax(304px,1fr)}
@@ -243,7 +243,7 @@ const line=(s,v,cl='')=>`<div class="line between"><span>${s}</span><strong clas
 const signClass=x=>x<0?'negative':x>0?'positive':'';
 const navs={dashboard:'Dashboard',transactions:'Transactions',reconcile:'Reconciliation',reports:'Reports',locations:'Locations',messages:'Messages',sync:'Device sync',settings:'Settings'};
 const nav=k=>button(k,navs[k],k,'nav '+(view===k?'active':''),view===k?'aria-current="page"':'');
-const state=d=>!d?'<span class="flag closed">Not opened</span>':!d.close?'<span class="flag">Day open</span>':'<span class="flag closed">Day closed</span>';
+const state=d=>d?.pending?'<span class="flag closed">Needs opening</span>':!d?'<span class="flag closed">Not opened</span>':!d.close?'<span class="flag">Day open</span>':'<span class="flag closed">Day closed</span>';
 
 function render(){
  if(!remote)rememberLocation();
@@ -278,7 +278,9 @@ function previous(l){return Object.keys(l.days).filter(t=>t<date).sort().at(-1)}
 function startPanel(l){
  let prev=previous(l);return `<div class="panel empty"><h2>Open your day at ${esc(l.name)}</h2><p class="sub">Enter the opening cash and both network balances for ${dateLabel(date)}.</p>${button('open','Set opening balances','wallet','primary')}${prev&&!l.days[prev].close?`<p class="sub">${dateLabel(prev)} is still open. ${button('past','Review day','','link')}</p>`:''}</div>`
 }
+function pendingPanel(l,d,s){return `<section class="panel stack"><h2>${dateLabel(date)} � Opening balances needed</h2><p>${d.rows.length} entries � ${money(s.fees)} commission. Enter the actual opening balances before reconciling.</p>${button('opening','Set opening balances','wallet','primary')}</section><div class="panel tablepanel">${table(entries(l,'day'))}</div>`}
 function home(l,d,s){
+ if(d?.pending)return pendingPanel(l,d,s);
  let bal=d?.close||s.balance,opening=d?.open||[0,0,0],total=bal[1]+bal[2];
  return `${!d?startPanel(l):''}${d?.close&&s.diff.some(Boolean)?difference(s):''}
  <div class="cards">${stat('Cash in hand',bal[0],'Opening · '+money(opening[0]),'wallet',true)}
@@ -331,6 +333,7 @@ function difference(s){
  return `<div class="info ${notes.length?'warning':''}"><strong>${notes.length?'Closing differences':'All balances match'}</strong>${notes.length?'<br>'+notes.join('<br>'):''}</div>`
 }
 function recon(l,d,s){
+ if(d?.pending)return pendingPanel(l,d,s);
  if(!d)return startPanel(l);
  return `${d.close?difference(s):''}<div class="panel stack">
  <div class="between"><h2>${dateLabel(date)} · ${esc(l.name)}</h2>${d.close?button('reopen','Reopen day'):button('opening','Edit opening')}</div>
@@ -340,18 +343,19 @@ function recon(l,d,s){
 }
 
 function reportRows(){
- return db.locations.flatMap((l,i)=>all||i===loc?Object.entries(l.days).filter(([t])=>t.startsWith(month)).map(([t,d])=>({t,d,l,...summary(d)})):[]).sort((a,b)=>b.t.localeCompare(a.t))
+ const [lo,hi]=bounds();
+ return db.locations.flatMap((l,i)=>all||i===loc?Object.entries(l.days).filter(([t])=>t>=lo&&t<=hi).map(([t,d])=>({t,d,l,...summary(d)})):[]).sort((a,b)=>b.t.localeCompare(a.t))
 }
 function report(l){
  let rows=reportRows(),sum=k=>rows.reduce((a,r)=>a+r[k],0),shortage=rows.reduce((a,r)=>a+Math.max(0,-r.diff[0]),0),open=rows.filter(r=>!r.d.close).length;
- return `<div class="between cluster"><h2>Monthly profit</h2><div class="cluster filters" style="padding:0"><input type="month" value="${month}" aria-label="Report month" id="month"><select id="all" aria-label="Report locations">${opt(0,l.name,+all)+opt(1,'All locations',+all)}</select></div></div>
+ return `<div class="between cluster"><h2>${bounds().map(d=>dateLabel(d)).filter((d,i,a)=>a.indexOf(d)===i).join(" � ")}</h2><div class="cluster filters" style="padding:0"><select aria-label="Report period" id="spanMode">${opt('day','Day',spanMode)+opt('week','Week � Mon to Sun',spanMode)+opt('month','Month',spanMode)}</select>${spanMode==='month'?`<input type="month" value="${month}" aria-label="Report month" id="month">`:`<input type="date" aria-label="Report date" id="anchor" value="${date}" max="${today()}">`}<select id="all" aria-label="Report locations">${opt(0,l.name,+all)+opt(1,'All locations',+all)}</select></div></div>
  <div class="cards">${stat('Operating profit',sum('profit'),'Commission less expenses','reports',true)+stat('Commission',sum('fees'),sum('count')+' customer transactions','coins')+stat('Expenses',sum('cost'),'Paid from cash','wallet')}</div>
- <div class="panel"><div class="between cluster"><h2>Cash shortages</h2><strong class="${shortage?'negative':'positive'}">${money(shortage)}</strong></div><p class="sub">Shortages count closed days only. Profit excludes cash and float differences. ${open?open+' open day(s) included in trading figures.':''}</p></div>
- <div class="panel tablepanel"><div class="tablehead"><h2>Daily breakdown</h2></div>${rows.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Location</th><th class="money">Commission</th><th class="money">Expenses</th><th class="money">Profit</th><th class="money">Cash difference</th></tr></thead><tbody>${rows.map(r=>`<tr data-act="review" data-id="${db.locations.indexOf(r.l)}/${r.t}"><td>${dateLabel(r.t)}</td><td>${esc(r.l.name)}</td><td class="money">${money(r.fees)}</td><td class="money">${money(r.cost)}</td><td class="money">${money(r.profit)}</td><td class="money ${signClass(r.diff[0])}">${r.d.close?signed(r.diff[0]):'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty sub">No records this month.</div>'}</div>`
+ ${audit(rows)}
+ <div class="panel tablepanel"><div class="tablehead"><h2>Daily breakdown</h2></div>${rows.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Location</th><th class="money">Commission</th><th class="money">Expenses</th><th class="money">Profit</th><th class="money">Cash difference</th></tr></thead><tbody>${rows.map(r=>`<tr data-act="review" data-id="${db.locations.indexOf(r.l)}/${r.t}"><td>${dateLabel(r.t)}<small>${r.d.pending?"Set opening":r.d.close?"Closed":"Balance day"}</small></td><td>${esc(r.l.name)}</td><td class="money">${money(r.fees)}</td><td class="money">${money(r.cost)}</td><td class="money">${money(r.profit)}</td><td class="money ${signClass(r.diff[0])}">${r.d.close?signed(r.diff[0]):r.d.pending?'Needs opening':'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty sub">No records for this period.</div>'}</div>`
 }
 function locationsPage(){
  return db.locations.map((l,i)=>{let d=l.days[date],b=d?.close||summary(d).balance;
- return `<div class="panel between cluster"><div><div class="cluster"><h2 class="wraptext">${esc(l.name)}</h2>${state(d)}</div><p class="sub" style="margin-top:6px">${d?'Cash '+money(b[0])+' · E-float '+money(b[1]+b[2]):dateLabel(date)}</p></div><div class="cluster">${button('rename','Rename','','link',`data-id="${i}"`)+button('switch','View dashboard','','outline',`data-id="${i}"`)}</div></div>`}).join('')
+ return `<div class="panel between cluster"><div><div class="cluster"><h2 class="wraptext">${esc(l.name)}</h2>${state(d)}</div><p class="sub" style="margin-top:6px">${d?.pending?'Set opening balances':d?'Cash '+money(b[0])+' · E-float '+money(b[1]+b[2]):dateLabel(date)}</p></div><div class="cluster">${button('rename','Rename','','link',`data-id="${i}"`)+button('switch','View dashboard','','outline',`data-id="${i}"`)}</div></div>`}).join('')
 }
 function settings(){
  return `<section class="panel stack"><h2>Ledger settings</h2><p>${demo?'You are exploring sample data. Start a clean ledger to record your business.':'Your business ledger is active.'}</p><p class="sub">Currency · Malawian kwacha (MK)<br>Business time · Malawi (CAT)<br>Manual entries and SMS review · No connection to mobile money accounts</p>
@@ -383,7 +387,7 @@ function locationForm(action,id){
  })
 }
 function openForm(){
- let d=dayNow(),l=locationNow(),prev=previous(l),carry=l.days[prev]?.close,vals=d?.open||carry||[];
+ let d=dayNow(),l=locationNow(),prev=previous(l),carry=l.days[prev]?.close,vals=d?.pending?[]:d?.open||carry||[];
  show(d?'Edit opening balances':'Open day',`<p class="sub">${esc(l.name)} · ${dateLabel(date)}</p>${!d&&carry?`<p class="info">Balances copied from ${dateLabel(prev)}. Confirm the amounts before opening.</p>`:''}${accounts.map((a,i)=>amountField('b'+i,a,vals[i])).join('')}`,d?'Save balances':'Open day',f=>{
  let open=accounts.map((_,i)=>cents(f['b'+i])),updated={open,rows:d?.rows||[]};
  if(summary(updated).balance.some(x=>x<0))return error('These opening amounts would leave a negative balance. Check the recorded transactions.');
@@ -411,7 +415,7 @@ function transaction(id,draft=null){
  if(draft&&!onNetwork(k))return error('Select a network transaction.');
  let rows=d.rows.slice();if(edit)rows[index]=row;else rows.push(row);
  let check=summary({...d,rows}),bad=check.balance.findIndex(x=>x<0);
- if(bad>=0)return error(accounts[bad]+' would be negative. Check the amount or record missing funds first.');
+ if(!d.pending&&bad>=0)return error(accounts[bad]+' would be negative. Check the amount or record missing funds first.');
  if(commit(x=>x.locations[loc].days[t].rows=rows,edit?'Transaction updated':'Transaction saved')&&draft?.source){phone.remove(draft.source);render()}
  },edit?button('remove','Delete','','danger'):'');
  let form=modal.querySelector('form');
@@ -425,7 +429,7 @@ function transaction(id,draft=null){
  if(del)del.onclick=()=>{
  show('Delete transaction?',`<p>Remove the ${money(r.a)} ${kinds[r.k].toLowerCase()} from ${dateLabel(t)}? Balances and reports will be recalculated.</p>`,'Delete',()=>{
  let rows=d.rows.filter((_,i)=>i!==+index);
- if(summary({...d,rows}).balance.some(x=>x<0))return error('Deleting this would leave a negative balance. Correct other entries first.');
+ if(!d.pending&&summary({...d,rows}).balance.some(x=>x<0))return error('Deleting this would leave a negative balance. Correct other entries first.');
  commit(x=>x.locations[loc].days[t].rows=rows,'Transaction deleted')
  })
  }
@@ -446,7 +450,7 @@ function csv(rows,file){
  download('\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n'),file+'.csv','text/csv;charset=utf-8')
 }
 function exportData(reports){
- if(reports)csv([['Date','Location','Status','Deposits MK','Withdrawals MK','Commission MK','Expenses MK','Operating profit MK','Cash difference MK','Airtel difference MK','TNM difference MK'],...reportRows().map(r=>[r.t,r.l.name,r.d.close?'Closed':'Open',r.dep/100,r.wd/100,r.fees/100,r.cost/100,r.profit/100,...r.diff.map(x=>r.d.close?x/100:'')])],'WAZ-profit-'+month);
+ if(reports)csv([['Date','Location','Status','Deposits MK','Withdrawals MK','Commission MK','Expenses MK','Operating profit MK','Cash difference MK','Airtel difference MK','TNM difference MK'],...reportRows().map(r=>[r.t,r.l.name,r.d.close?'Closed':r.d.pending?'Needs opening':'Open',r.dep/100,r.wd/100,r.fees/100,r.cost/100,r.profit/100,...r.diff.map(x=>r.d.close?x/100:'')])],'WAZ-profit-'+spanMode+'-'+bounds()[0]);
  else csv([['Date','Time CAT','Location','Type','Network','Amount MK','Commission MK','Credited to','Note'],...filtered().map(r=>[r.d,r.t,locationNow().name,kinds[r.k],onNetwork(r.k)?nets[r.n]:'',r.a/100,fee(r)/100,fee(r)?destinations[r.to]:'',r.note])],'WAZ-transactions-'+date)
 }
 function valid(data){
@@ -455,7 +459,7 @@ function valid(data){
  const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
  return data?.version===1&&Array.isArray(data.locations)&&data.locations.length>0&&data.locations.every(l=>
  object(l)&&typeof l.name==='string'&&l.name.trim()&&l.name.length<=46&&object(l.days)&&Object.entries(l.days).every(([t,d])=>
- /^\d{4}-\d\d-\d\d$/.test(t)&&t>= '2000-01-01'&&t<=today()&&shift(t,0)===t&&object(d)&&triple(d.open)&&(!('close' in d)||triple(d.close))&&Array.isArray(d.rows)&&d.rows.every(r=>object(r)&&Number.isInteger(r.k)&&kinds[r.k]&&[0,1].includes(r.n)&&amount(r.a)&&r.a>0&&amount(r.c)&&(r.k<2||r.k>=8||r.c===0)&&(!('smsRef' in r)||typeof r.smsRef==='string'&&/^[A-Z0-9._/-]{1,56}$/.test(r.smsRef))&&[0,1,2].includes(r.to)&&typeof r.t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(r.t)&&typeof r.note==='string'&&r.note.length<=140)&&summary(d).balance.every(n=>Number.isSafeInteger(n)&&n>=0)))
+ /^\d{4}-\d\d-\d\d$/.test(t)&&t>= '2000-01-01'&&t<=today()&&shift(t,0)===t&&object(d)&&triple(d.open)&&(!('close' in d)||triple(d.close))&&Array.isArray(d.rows)&&d.rows.every(r=>object(r)&&Number.isInteger(r.k)&&kinds[r.k]&&[0,1].includes(r.n)&&amount(r.a)&&r.a>0&&amount(r.c)&&(r.k<2||r.k>=8||r.c===0)&&(!('smsRef' in r)||typeof r.smsRef==='string'&&/^[A-Z0-9._/-]{1,56}$/.test(r.smsRef))&&[0,1,2].includes(r.to)&&typeof r.t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(r.t)&&typeof r.note==='string'&&r.note.length<=140)&&summary(d).balance.every(n=>Number.isSafeInteger(n)&&(n>=0||d.pending===true&&!d.close))))
 }
 $('#restore').onchange=async e=>{
  let file=e.target.files[0];if(!file)return;e.target.value='';
@@ -477,7 +481,7 @@ document.addEventListener('click',e=>{
  let el=e.target.closest('[data-act]');if(!el)return;
  let {act,id}=el.dataset;if(Object.hasOwn(navs,act))return go(act);
  switch(act){
- case 'sms':importSMS();break;
+ case 'history':historyStart();break;case 'batch':historyStart(true);break;case 'sms':importSMS();break;
  case 'reviewSMS':case 'discardSMS':if(phone)inboxAction(id,act==='discardSMS');break;
  case 'smsSettings':if(phone)configureSMS();break;
  case 'clearWarning':phone.clearWarning();render();break;
@@ -505,7 +509,7 @@ app.addEventListener('change',e=>{
  case 'location':if(v==='add'){e.target.value=loc;locationForm('addLocation',-1);return}loc=+v;all=false;break;
  case 'bizdate':if(!v||!e.target.validity.valid){e.target.value=date;return}date=v;month=date.slice(0,7);break;
  case 'period':period=+v;break;
- case 'month':if(!/^\d{4}-(0[1-9]|1[012])$/.test(v))return;month=v;break;
+ case 'spanMode':spanMode=v;if(v!=='month'&&!date.startsWith(month))date=month+'-01';break;case 'anchor':if(!v||!e.target.validity.valid)return;date=v;month=v.slice(0,7);break;case 'month':if(!/^\d{4}-(0[1-9]|1[012])$/.test(v))return;month=v;break;
  case 'all':all=v==='1';break;
  case 'scope':scope=v;return updateTable();
  case 'filter':filter=v;return updateTable();
@@ -753,7 +757,7 @@ function importSMS(){
 
 function messagesPage(l,d){
  let s=smsStatus();seenInbox=s.items.map(i=>i.id).join();
- return `<section class="panel stack"><div class="between cluster"><h2>Transaction messages</h2>${phone?`<span class="flag ${s.on?'':'closed'}">${s.on?'SMS enabled':'SMS off'}</span>`:''}</div>
+ return `<section class="panel stack"><div class="between cluster"><h2>Transaction messages</h2>${button("history","Import Mpamba history","messages","primary")}${phone?`<span class="flag ${s.on?'':'closed'}">${s.on?'SMS enabled':'SMS off'}</span>`:''}</div>
  <p class="sub">${phone?'Match new confirmations from selected senders. Review the amount, date, network and cash movement before saving.':'Enable automatic SMS intake in the WAZ Agent Android app. Review incoming messages on the phone. Confirmed entries appear on a paired computer.'}</p>
  <div class="cluster">${phone?button('smsSettings',s.on?'SMS settings':'Enable SMS','settings','primary'):''}${d&&!d.close?button('sms','Paste a message','messages',phone?'outline':'primary'):button(d?'reconcile':'open',d?'View closing':'Open day')}</div>
  ${!d||d.close?'<div class="info">Select an open business day to import a message.</div>':''}</section>
@@ -771,7 +775,7 @@ function messagesPage(l,d){
 const itemTime=item=>new Date(item.time).toLocaleTimeString('en-GB',{timeZone:'Africa/Blantyre',hour:'2-digit',minute:'2-digit'});
 function configureSMS(){
  const s=smsStatus();
- show('SMS settings',`<p class="info">Android will ask for permission to receive incoming SMS. Only new messages from the exact senders below are checked. Matching amounts, keywords, times and references stay on this phone for review. No inbox history is read.</p>
+ show('SMS settings',`<p class="info">Android will ask for permission to receive incoming SMS. Only new messages from the exact senders below are checked. Matching amounts, keywords, times and references stay on this phone for review. Older messages are checked only when you choose Import Mpamba history.</p>
  <p class="sub">Check the sender at the top of each actual SMS. Edit these examples to match. Separate multiple names or short codes with commas.</p>
  ${['air','tnm'].map((id,i)=>field(id,nets[i]+' senders',`<input name="${id}" maxlength="128" value="${esc(s[id])}">`)).join('')}
  <small>If Android blocks the permission, use Paste a message. You can turn off intake here at any time.</small>`,s.on?'Save senders':'Allow SMS',f=>{
@@ -810,6 +814,107 @@ function initDevice(){
     else if(ids)toast('Mobile money SMS waiting in Messages')
   },2400)
  }else setInterval(()=>{if(remote&&remote.last)remoteRequest()},2600)
+}
+
+
+let spanMode='month';
+function bounds(){
+ if(spanMode==='day')return [date,date];
+ if(spanMode==='week'){
+ const monday=shift(date,-((new Date(date+'T12:00Z').getUTCDay()+6)%7));
+ return [monday,shift(monday,6)]
+ }
+ return [month+'-01',shift(shift(month+'-01',32).slice(0,7)+'-01',-1)]
+}
+function audit(rows){
+ const closed=rows.filter(r=>r.d.close),missing=rows.length-closed.length;
+ const short=i=>closed.reduce((a,r)=>a+Math.max(0,-r.diff[i]),0);
+ const over=closed.reduce((a,r)=>a+r.diff.reduce((v,x)=>v+Math.max(0,x),0),0);
+ const total=short(0)+short(1)+short(2);
+ const net=closed.reduce((a,r)=>a+r.profit,0)-total+over;
+ return `<div class="panel"><div class="between cluster"><h2>Balance check</h2><span class="flag ${missing?'closed':''}">${closed.length} of ${rows.length} recorded days closed</span></div>
+ ${closed.length?accounts.map((n,i)=>line(n+' shortage',money(short(i)),short(i)?'negative':'')).join('')+line('Total shortages',money(total))+line('Overages',money(over))+line('Closed days · profit after differences',signed(net),signClass(net)):'<p class="info warning">No verified counts yet. Shortages are unknown.</p>'}
+ <p class="sub">Only closed days count toward differences. Check missing entries and transfers before treating shortages as losses. Commission may include amounts before tax. Select a date below to balance it.</p></div>`
+}
+function historyStart(paste=false){
+ if(demo)return show('Use a business ledger','<p>Start your ledger or restore a backup before importing real transactions.</p>',null,null,button('setup','Start my ledger','','primary'));
+ if(remote||hostLink)return toast('Disconnect device sync before importing history.');
+ const native=phone&&!paste;
+ show('Import Mpamba history',`<p class="info">${esc(locationNow().name)} · ${native?'Android will request access to your SMS inbox. WAZ Agent looks for the listed senders on this device only. No SMS is changed or deleted.':'Paste Mpamba confirmations only. Put a blank line between messages. Remove customer details and never include PINs.'}</p>
+ ${native?field('names','Mpamba sender names or short codes',`<input name="names" required maxlength="128" value="${esc(smsStatus().tnm)}">`):'<textarea name="batch" rows="6" required maxlength="600000" placeholder="Paste Mpamba messages"></textarea>'}
+ <div class="grid">${['From','Through'].map((label,i)=>field('d'+i,label,`<input required type="date" name="d${i}" min="2000-01-01" max="${today()}" value="${i?today():shift(today(),-30)}">`)).join('')}</div>
+ <p class="sub">Choose the date range. Messages without a usable reference are skipped. The transaction date in each SMS takes priority. Review before saving. Back up your ledger first.</p>`,native?'Scan inbox':'Preview',f=>{
+ if(f.d0>f.d1)return error('Check the date range.');
+ if(!native){
+ const items=f.batch.trim().split(/\n\s*\n(?=\s*(?:mwalandira|mwatenga|you have|tnm|mpamba))/i).map(text=>({text}));
+ return reviewHistory(items,0,f.d0,f.d1)
+ }
+ if(!f.names.trim()||!phone.history(f.names.trim(),Date.parse(f.d0+'T00:00:00+02:00'),Date.parse(f.d1+'T00:00:00+02:00')+86400000))return error('Check sender names or wait for the current scan.');
+ const form=modal.querySelector('form');form.querySelector('[type=submit]').disabled=true;form.querySelector('[type=submit]').textContent='Scanning…';
+ const timer=setInterval(()=>{
+ if(!modal.open||modal.querySelector('form')!==form){clearInterval(timer);return}
+ const result=phone.takeHistory();if(!result)return;
+ clearInterval(timer);
+ if(!result.startsWith('{'))return show('Scan unavailable',`<p>${result==='limit'?'Over 3,000 matches. Choose a shorter range.':result==='denied'?'Android did not grant inbox access. You can paste a batch instead.':'Unable to read the inbox. Try a smaller range or paste the messages.'}</p>`,null,null,button('batch','Paste messages'));
+ const data=JSON.parse(result);reviewHistory(data.items,data.ignored)
+ },450);
+ },native?button('batch','Paste instead','','link'):'')
+}
+function reviewHistory(items,ignored=0,from='2000-01-01',until=today()){
+ const existing=new Set(),manual=new Set(),seen=new Set(),candidates=[],notes=[];
+ let duplicates=0,locked=0;
+ for(const l of db.locations)for(const [day,d] of Object.entries(l.days))for(const r of d.rows){
+ if(r.n!==1)continue;
+ const ref=r.smsRef||r.note.match(/\b(?:SMS|ref|umboni)[: ]+([a-z0-9._/-]+)/i)?.[1];
+ if(ref)existing.add(ref.toUpperCase());
+ else manual.add(day+'/'+r.a)
+ }
+ for(const item of items){
+ try{
+ if((item.text.match(/\b(?:umboni|ref(?:erence)?)\s*[: ]/gi)||[]).length>1)throw Error();
+ const r=smsDraft(item.text);
+ if(r.n===0||!r.ref||!/[0-9]/.test(r.ref)||(!r.day&&!item.time)||(!r.hasTime&&!item.time))throw Error();
+ const day=r.day||localDate.format(new Date(item.time));
+ if(day<from||day>until||day>today()||day<'2000-01-01')throw Error();
+ if(existing.has(r.ref)||seen.has(r.ref)){duplicates++;continue}
+ if(locationNow().days[day]?.close){locked++;notes.push(day+' · '+r.ref+' · closed');continue}
+ seen.add(r.ref);
+ const possible=manual.has(day+'/'+r.a);
+ candidates.push({...r,day,t:r.hasTime?r.t:itemTime(item),possible,fallback:!r.day||!r.hasTime})
+ }catch{ignored++}
+ }
+ candidates.sort((a,b)=>(a.day+a.t).localeCompare(b.day+b.t));
+ const base=raw;
+ show('Review Mpamba history',`<p class="sub">${esc(locationNow().name)} · ${candidates.length} candidates · ${duplicates} duplicates · ${locked} closed · ${ignored} unmatched or outside range</p>
+ <p class="info">Only checked rows will be saved. Confirm gross commissions, transaction types and cash movement. Possible manual matches are held back. Missing openings must be entered before balancing.</p>
+ ${notes.length?`<details><summary>Skipped closed days</summary>${notes.map(esc).join('<br>')}</details>`:''}
+ ${candidates.length?`${selectField('credit','Commission credited to',destinations)}<div class="between"><b id="chosen"></b>${button('uncheck','Clear all','','link')}</div>
+ <div style="max-height:40vh;overflow:auto">${candidates.map((r,i)=>`<div class="line"><label class="flex"><input type="checkbox" style="width:20px;height:20px;flex:none" data-row="${i}" ${!r.possible&&!r.fallback&&[0,1].includes(r.k)?'checked':''}><span>${r.day} · ${r.t} · ${esc(r.ref)}<br><b>${money(r.a)}</b> · commission ${money(r.c)}</span></label>
+ ${r.possible?'<small class="negative">Possible manual match. Check your ledger first.</small>':''}${r.fallback?'<small>Uses inbox date or time</small>':''}
+ <select aria-label="Type ${i+1}" id="kind${i}"><option value="">Choose movement</option>${[0,1,8,9,3,4,10].map(k=>opt(k,kinds[k],r.k)).join('')}</select></div>`).join('')}</div>`:'<p>No new eligible matches. Check sender names, dates and references.</p>'}`,candidates.length?'Import selected':null,f=>{
+ if(raw!==base||remote||hostLink)return error('Ledger changed. Scan again.');
+ const selected=[...modal.querySelectorAll('[data-row]:checked')];
+ if(!selected.length)return error('Select a transaction.');
+ const days=structuredClone(locationNow().days),touched=new Set();
+ for(const el of selected){
+ const i=+el.dataset.row,r=candidates[i],kind=$('#kind'+i).value;
+ if(!kind)return error('Choose the transaction type for '+r.ref);
+ if(r.c&&[3,4].includes(+kind))return error('Record this commission-bearing transfer manually.');
+ const d=days[r.day]??={open:[0,0,0],pending:true,rows:[]};
+ if(d.close||duplicateRef(1,r.ref))return error('Records changed. Scan again.');
+ d.rows.push({k:+kind,n:1,a:r.a,c:r.c,to:+f.credit,t:r.t,note:'SMS '+r.ref,smsRef:r.ref});
+ touched.add(r.day)
+ }
+ for(const day of touched)if(!days[day].pending&&summary(days[day]).balance.some(x=>x<0))return error('Negative balance on '+day+'. Check the opening and missing entries or deselect that date.');
+ if(commit(x=>x.locations[loc].days=days,selected.length+' Mpamba entries imported')){
+ date=[...touched].sort().at(-1);spanMode='month';all=false;go('reports')
+ }
+ });
+ if(candidates.length){
+ const count=()=>{const rows=[...modal.querySelectorAll('[data-row]:checked')];$('#chosen').textContent=rows.length+' selected · '+money(rows.reduce((sum,e)=>sum+candidates[e.dataset.row].c,0))+' commission'};
+ modal.querySelector('form').onchange=count;
+ modal.querySelector('[data-act="uncheck"]').onclick=()=>{modal.querySelectorAll('[data-row]').forEach(e=>e.checked=false);count()};count()
+ }
 }
 
 initDevice();render();
