@@ -133,6 +133,11 @@ dialog{padding:18px}.grid{gap:10px}.filters{padding:13px}.filters select{flex:1}
 textarea{resize:vertical;padding:12px;border-radius:10px;border:1px solid var(--line);font:inherit;font-weight:400;font-size:1rem}
 .linkbar{margin-bottom:16px;padding:8px 12px;border-radius:10px;background:#e0f6eb;color:#00674a;font-size:.88rem}
 @media(max-width:740px){.buttons{flex-wrap:wrap}.buttons button{flex:1}.buttons .smsbtn{order:4;flex-basis:100%}.nav{margin-bottom:2px;padding-block:10px}nav{margin-top:8px}}
+body.privateFees .earned{display:none}
+body.privateFees .earnMask::after{content:"****";letter-spacing:2px}
+#eyeFees{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;padding:0;border-radius:50%}
+#eyeFees svg{width:21px;height:21px}
+body:not(.privateFees) #eyeFees .slash{display:none}
 </style>
 </head>
 <body>
@@ -245,7 +250,22 @@ const navs={dashboard:'Dashboard',transactions:'Transactions',reconcile:'Reconci
 const nav=k=>button(k,navs[k],k,'nav '+(view===k?'active':''),view===k?'aria-current="page"':'');
 const state=d=>d?.pending?'<span class="flag closed">Needs opening</span>':!d?'<span class="flag closed">Not opened</span>':!d.close?'<span class="flag">Day open</span>':'<span class="flag closed">Day closed</span>';
 
+const earnings=x=>`<span class="earnMask"><span class="earned">${x}</span></span>`;
+function eyeState(){
+ const b=document.getElementById('eyeFees');
+ if(!b)return;
+ b.title=(document.body.classList.contains('privateFees')?'Show':'Hide')+' commission and profit';
+ b.setAttribute('aria-label',b.title);
+}
+try{document.body.classList.toggle('privateFees',localStorage.getItem('waz.hideFees')==='1')}catch{}
+document.addEventListener('click',e=>{
+ if(!e.target.closest('#eyeFees'))return;
+ const hide=document.body.classList.toggle('privateFees');
+ try{localStorage.setItem('waz.hideFees',hide?'1':'0')}catch{}
+ eyeState()
+},true);
 function render(){
+ queueMicrotask(eyeState);
  if(!remote)rememberLocation();
  let l=locationNow(),d=dayNow(),s=summary(d);
  $('#tooltip').hidden=true;document.body.classList.remove('show');
@@ -259,7 +279,7 @@ function render(){
  <div class="flex"><label class="picker">${icon('calendar')}<span>${dateLabel(date)}</span>${icon('down')}<input aria-label="Business date" type="date" min="2000-01-01" max="${today()}" id="bizdate" value="${date}"></label><div class="divider"></div>${button('settings','WA','','avatar','aria-label="Settings"')}</div></header>
  <main>${remote||hostLink?`<div class="linkbar between"><b id="linkState">${remote?(remote.last?'Connected to phone':'Link lost · disconnect and pair again'):(hostLink.last?'Computer connected':'Pairing active')}</b>${button(remote?'disconnect':'sync',remote?'Disconnect':'Device sync','sync','link small')}</div>`:''}${!storageOK?'<p class="info warning">Browser storage unavailable. Only sample data can be viewed.</p>':''}
  ${demo?`<div class="demo-mobile between" style="margin-bottom:12px"><strong class="flex">${logo} WAZ Agent</strong>${button('setup','Demo mode · Start my ledger','info','link small')}</div>`:''}
- <div class="title between"><div class="cluster"><h1>${view==='dashboard'?'Daily overview':navs[view]}</h1>${['dashboard','reconcile','transactions'].includes(view)?state(d):''}</div>
+ <div class="title between"><div class="cluster"><h1>${view==='dashboard'?'Daily overview':navs[view]}</h1><button type="button" id="eyeFees" class="outline" aria-label="Hide commission and profit"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3L21 21"/></svg></button>${['dashboard','reconcile','transactions'].includes(view)?state(d):''}</div>
  <div class="flex buttons">${['dashboard','transactions'].includes(view)&&d&&!d.close?button(phone?'messages':'sms',phone?'Messages':'Import SMS','messages','outline smsbtn'):''}${view==='dashboard'&&d?button('reconcile',d.close?'View closing':'Reconcile','reconcile'):''}
  ${['dashboard','transactions'].includes(view)&&!d?.close?button(d?'add':'open',d?'New transaction':'Open day','plus','primary'):''}
  ${view==='locations'?button('addLocation','Add location','plus','primary'):''}
@@ -272,13 +292,13 @@ function render(){
 
 function stat(label,value,detail,ic,cash=false){
  let waves=cash?`<svg class="wave" viewBox="0 0 210 160" preserveAspectRatio="none">${Array.from({length:26},(_,i)=>`<path d="M ${-12+i*5} 175 Q ${52+i*6} ${158-i*2} ${87+i*5} ${101-i*3} T 235 ${-4+i*5}" stroke="#9fffd2" stroke-width="1" opacity=".18" fill="none"/>`).join('')}</svg>`:'';
- return `<div class="panel stat ${cash?'cash':''}">${waves}<div class="between">${label}<span class="tile ${ic==='coins'?'purple':''}">${icon(ic)}</span></div><div class="amount">${money(value)}</div><div class="sub">${detail}</div></div>`
+ return `<div class="panel stat ${cash?'cash':''}">${waves}<div class="between">${label}<span class="tile ${ic==='coins'?'purple':''}">${icon(ic)}</span></div><div class="amount">${/^(Commission|Operating profit)/.test(label)?earnings(money(value)):money(value)}</div><div class="sub">${detail}</div></div>`
 }
 function previous(l){return Object.keys(l.days).filter(t=>t<date).sort().at(-1)}
 function startPanel(l){
  let prev=previous(l);return `<div class="panel empty"><h2>Open your day at ${esc(l.name)}</h2><p class="sub">Enter the opening cash and both network balances for ${dateLabel(date)}.</p>${button('open','Set opening balances','wallet','primary')}${prev&&!l.days[prev].close?`<p class="sub">${dateLabel(prev)} is still open. ${button('past','Review day','','link')}</p>`:''}</div>`
 }
-function pendingPanel(l,d,s){return `<section class="panel stack"><h2>${dateLabel(date)} � Opening balances needed</h2><p>${d.rows.length} entries � ${money(s.fees)} commission. Enter the actual opening balances before reconciling.</p>${button('opening','Set opening balances','wallet','primary')}</section><div class="panel tablepanel">${table(entries(l,'day'))}</div>`}
+function pendingPanel(l,d,s){return `<section class="panel stack"><h2>${dateLabel(date)} � Opening balances needed</h2><p>${d.rows.length} entries � ${earnings(money(s.fees))} commission. Enter the actual opening balances before reconciling.</p>${button('opening','Set opening balances','wallet','primary')}</section><div class="panel tablepanel">${table(entries(l,'day'))}</div>`}
 function home(l,d,s){
  if(d?.pending)return pendingPanel(l,d,s);
  let bal=d?.close||s.balance,opening=d?.open||[0,0,0],total=bal[1]+bal[2];
@@ -317,7 +337,7 @@ function table(rows,full=false){
  if(!rows.length)return '<div class="empty sub">No transactions to show.</div>';
  return `<div class="scroll"><table class="ledger"><thead><tr><th>Transaction</th><th>Network</th><th>${full?'Date & time':'Time'}</th><th class="money">Amount</th><th class="money">Commission</th><th></th></tr></thead><tbody>${rows.map(r=>{
  let inc=[0,4,5,7,8,10].includes(r.k);
- return `<tr data-act="edit" data-id="${r.d}/${r.i}"><td><div class="type"><span class="round ${inc?'':'purple'}">${icon(inc?'in':'out')}</span><div>${kinds[r.k]}<small class="extra">${onNetwork(r.k)?nets[r.n]+' · ':''}${r.t}</small>${full?`<small class="extra">${dateLabel(r.d)}</small>`:''}${r.note?`<small>${esc(r.note.slice(0,24))}</small>`:''}</div></div></td><td class="hide-sm">${onNetwork(r.k)?network(r.n):'Cash'}</td><td class="hide-sm sub">${full?dateLabel(r.d)+' · ':''}${r.t}</td><td class="money">${money(r.a)}<small class="extra positive">${signed(fee(r))} fee</small></td><td class="money positive hide-sm">${signed(fee(r))}</td><td style="width:38px"><button class="x" aria-label="Transaction details" data-act="edit" data-id="${r.d}/${r.i}">${icon('more')}</button></td></tr>`
+ return `<tr data-act="edit" data-id="${r.d}/${r.i}"><td><div class="type"><span class="round ${inc?'':'purple'}">${icon(inc?'in':'out')}</span><div>${kinds[r.k]}<small class="extra">${onNetwork(r.k)?nets[r.n]+' · ':''}${r.t}</small>${full?`<small class="extra">${dateLabel(r.d)}</small>`:''}${r.note?`<small>${esc(r.note.slice(0,24))}</small>`:''}</div></div></td><td class="hide-sm">${onNetwork(r.k)?network(r.n):'Cash'}</td><td class="hide-sm sub">${full?dateLabel(r.d)+' · ':''}${r.t}</td><td class="money">${r.k===7?earnings(money(r.a)):money(r.a)}<small class="extra positive">${earnings(signed(fee(r)))} fee</small></td><td class="money positive hide-sm">${earnings(signed(fee(r)))}</td><td style="width:38px"><button class="x" aria-label="Transaction details" data-act="edit" data-id="${r.d}/${r.i}">${icon('more')}</button></td></tr>`
  }).join('')}</tbody></table></div>`
 }
 function filtered(){
@@ -339,7 +359,7 @@ function recon(l,d,s){
  <div class="between"><h2>${dateLabel(date)} · ${esc(l.name)}</h2>${d.close?button('reopen','Reopen day'):button('opening','Edit opening')}</div>
  <div class="scroll"><table><thead><tr><th>Account</th><th class="money">Opening</th><th class="money">Movement</th><th class="money">Expected</th>${d.close?'<th class="money">Actual</th><th class="money">Difference</th>':''}</tr></thead><tbody>${accounts.map((a,i)=>`<tr><td>${a}</td><td class="money">${money(d.open[i])}</td><td class="money">${signed(s.balance[i]-d.open[i])}</td><td class="money">${money(s.balance[i])}</td>${d.close?`<td class="money">${money(d.close[i])}</td><td class="money ${signClass(s.diff[i])}">${diffText(s.diff[i])}</td>`:''}</tr>`).join('')}</tbody></table></div></div>
  <div class="duo"><div class="panel"><h2>${d.close?'Closing balances':'Count cash and check float'}</h2>${d.close?accounts.map((a,i)=>line(a,money(d.close[i]))).join(''):`<form id="closing" style="margin-top:12px"><p class="sub">Enter the actual amounts. Differences are shown against expected balances.</p>${accounts.map((n,i)=>amountField('b'+i,n)).join('')}<div id="differences"></div><div class="err" role="alert"></div><button type="submit" class="primary">Review and close day</button></form>`}</div>
- <div class="panel"><h2>Day summary</h2>${line('Deposits',money(s.dep))+line('Withdrawals',money(s.wd))+line('Commission',money(s.fees))+line('Expenses',money(s.cost))+line('Operating profit',money(s.profit),signClass(s.profit))}<p class="note" style="margin-top:14px">Operating profit is commission less recorded expenses. Closing differences are reported separately.</p></div></div>`
+ <div class="panel"><h2>Day summary</h2>${line('Deposits',money(s.dep))+line('Withdrawals',money(s.wd))+line('Commission',earnings(money(s.fees)))+line('Expenses',money(s.cost))+line('Operating profit',earnings(money(s.profit)),signClass(s.profit))}<p class="note" style="margin-top:14px">Operating profit is commission less recorded expenses. Closing differences are reported separately.</p></div></div>`
 }
 
 function reportRows(){
@@ -351,7 +371,7 @@ function report(l){
  return `<div class="between cluster"><h2>${bounds().map(d=>dateLabel(d)).filter((d,i,a)=>a.indexOf(d)===i).join(" � ")}</h2><div class="cluster filters" style="padding:0"><select aria-label="Report period" id="spanMode">${opt('day','Day',spanMode)+opt('week','Week � Mon to Sun',spanMode)+opt('month','Month',spanMode)}</select>${spanMode==='month'?`<input type="month" value="${month}" aria-label="Report month" id="month">`:`<input type="date" aria-label="Report date" id="anchor" value="${date}" max="${today()}">`}<select id="all" aria-label="Report locations">${opt(0,l.name,+all)+opt(1,'All locations',+all)}</select></div></div>
  <div class="cards">${stat('Operating profit',sum('profit'),'Commission less expenses','reports',true)+stat('Commission',sum('fees'),sum('count')+' customer transactions','coins')+stat('Expenses',sum('cost'),'Paid from cash','wallet')}</div>
  ${audit(rows)}
- <div class="panel tablepanel"><div class="tablehead"><h2>Daily breakdown</h2></div>${rows.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Location</th><th class="money">Commission</th><th class="money">Expenses</th><th class="money">Profit</th><th class="money">Cash difference</th></tr></thead><tbody>${rows.map(r=>`<tr data-act="review" data-id="${db.locations.indexOf(r.l)}/${r.t}"><td>${dateLabel(r.t)}<small>${r.d.pending?"Set opening":r.d.close?"Closed":"Balance day"}</small></td><td>${esc(r.l.name)}</td><td class="money">${money(r.fees)}</td><td class="money">${money(r.cost)}</td><td class="money">${money(r.profit)}</td><td class="money ${signClass(r.diff[0])}">${r.d.close?signed(r.diff[0]):r.d.pending?'Needs opening':'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty sub">No records for this period.</div>'}</div>`
+ <div class="panel tablepanel"><div class="tablehead"><h2>Daily breakdown</h2></div>${rows.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Location</th><th class="money">Commission</th><th class="money">Expenses</th><th class="money">Profit</th><th class="money">Cash difference</th></tr></thead><tbody>${rows.map(r=>`<tr data-act="review" data-id="${db.locations.indexOf(r.l)}/${r.t}"><td>${dateLabel(r.t)}<small>${r.d.pending?"Set opening":r.d.close?"Closed":"Balance day"}</small></td><td>${esc(r.l.name)}</td><td class="money">${earnings(money(r.fees))}</td><td class="money">${money(r.cost)}</td><td class="money">${earnings(money(r.profit))}</td><td class="money ${signClass(r.diff[0])}">${r.d.close?signed(r.diff[0]):r.d.pending?'Needs opening':'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty sub">No records for this period.</div>'}</div>`
 }
 function locationsPage(){
  return db.locations.map((l,i)=>{let d=l.days[date],b=d?.close||summary(d).balance;
@@ -397,7 +417,7 @@ function openForm(){
 function transaction(id,draft=null){
  let [t,index]=id?id.split('/'):[date,-1],d=locationNow().days[t],r=draft||d.rows[index],edit=!!d.rows[index];
  if(d.close){
- show('Transaction details',`<div>${line('Transaction',kinds[r.k])+line('Account',onNetwork(r.k)?nets[r.n]:'Cash')+line('Date',dateLabel(t)+' · '+r.t)+line('Amount',money(r.a))+line('Commission',money(fee(r)))+(fee(r)?line('Credited to',destinations[r.to]):'')+(r.note?line('Notes',esc(r.note),'wraptext'):'')}</div><p class="sub">Reopen this day in Reconciliation to change the entry.</p>`);return
+ show('Transaction details',`<div>${line('Transaction',kinds[r.k])+line('Account',onNetwork(r.k)?nets[r.n]:'Cash')+line('Date',dateLabel(t)+' · '+r.t)+line('Amount',r.k===7?earnings(money(r.a)):money(r.a))+line('Commission',earnings(money(fee(r))))+(fee(r)?line('Credited to',destinations[r.to]):'')+(r.note?line('Notes',esc(r.note),'wraptext'):'')}</div><p class="sub">Reopen this day in Reconciliation to change the entry.</p>`);return
  }
  show(draft?'Review message':edit?'Edit transaction':'New transaction',`<p class="sub">${esc(locationNow().name)} · ${dateLabel(t)}${demo?' · Demo':''}</p>
  ${draft?`<p class="info warning">${esc(draft.detail||'Confirm the type, cash movement, network, amount and time.')} ${draft.ref?'Reference '+esc(draft.ref):'No reference found. Check for duplicates.'}</p>`:''}
@@ -439,7 +459,7 @@ function closingValues(){
 }
 function reviewClose(){
  let vals=closingValues(),s=summary({...dayNow(),close:vals});
- show('Close day?',`<p>${esc(locationNow().name)} · ${dateLabel(date)}</p>${difference(s)}<div>${accounts.map((a,i)=>line(a,money(vals[i]))).join('')}</div><p class="sub">Closing locks these entries until you reopen this day.</p>`,'Close day',()=>commit(x=>x.locations[loc].days[date].close=vals,'Closing balances saved'))
+ show('Close day?',`<p>${esc(locationNow().name)} · ${dateLabel(date)}</p>${difference(s)}<div>${line("Commission earned",earnings(money(s.fees)))}${accounts.map((a,i)=>line(a,money(vals[i]))).join('')}</div><p class="sub">Closing locks these entries until you reopen this day.</p>`,'Close day',()=>commit(x=>x.locations[loc].days[date].close=vals,'Closing balances saved'))
 }
 function download(content,file,type){
  if(phone){phone.saveFile(file,content);return}
@@ -833,7 +853,7 @@ function audit(rows){
  const total=short(0)+short(1)+short(2);
  const net=closed.reduce((a,r)=>a+r.profit,0)-total+over;
  return `<div class="panel"><div class="between cluster"><h2>Balance check</h2><span class="flag ${missing?'closed':''}">${closed.length} of ${rows.length} recorded days closed</span></div>
- ${closed.length?accounts.map((n,i)=>line(n+' shortage',money(short(i)),short(i)?'negative':'')).join('')+line('Total shortages',money(total))+line('Overages',money(over))+line('Closed days · profit after differences',signed(net),signClass(net)):'<p class="info warning">No verified counts yet. Shortages are unknown.</p>'}
+ ${closed.length?accounts.map((n,i)=>line(n+' shortage',money(short(i)),short(i)?'negative':'')).join('')+line('Total shortages',money(total))+line('Overages',money(over))+line('Closed days · profit after differences',earnings(signed(net)),signClass(net)):'<p class="info warning">No verified counts yet. Shortages are unknown.</p>'}
  <p class="sub">Only closed days count toward differences. Check missing entries and transfers before treating shortages as losses. Commission may include amounts before tax. Select a date below to balance it.</p></div>`
 }
 function historyStart(paste=false){
